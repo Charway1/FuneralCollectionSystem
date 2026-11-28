@@ -84,6 +84,11 @@ export const updateMyProfile = async (profile) => apiRequest("/profile/me", {
     body: JSON.stringify(profile),
 });
 
+export const deleteMyAccount = async (currentPassword) => apiRequest("/profile/me", {
+    method: "DELETE",
+    body: JSON.stringify({ currentPassword }),
+});
+
 export const requestContactVerification = async (channel) => apiRequest("/auth/verification/request", {
     method: "POST",
     body: JSON.stringify({ channel }),
@@ -158,6 +163,26 @@ export const deleteContribution = async (id) => {
         method: "DELETE"
     });
 };
+
+export const getPaymentMethods = async (currency = "GHS") => {
+    const query = new URLSearchParams({ currency });
+    return apiRequest(`/payments/methods?${query}`);
+};
+
+export const initiatePaymentAttempt = async (contributionId, payment, idempotencyKey) => apiRequest(
+    `/contributions/${contributionId}/payment-attempts`,
+    {
+        method: "POST",
+        headers: { "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify(payment),
+    },
+);
+
+export const getPaymentAttempt = async (attemptId) => apiRequest(`/payments/attempts/${attemptId}`);
+
+export const refreshPaymentAttempt = async (attemptId) => apiRequest(`/payments/attempts/${attemptId}/refresh`, {
+    method: "POST",
+});
 
 // USERS
 export const getUsers = async () => apiRequest("/users");

@@ -6,7 +6,9 @@ import {
     getContributions,
     createContribution,
     updateContribution,
-    deleteContribution
+    deleteContribution,
+    getPaymentMethods,
+    initiatePaymentAttempt,
 } from "../services/api";
 
 const paymentMethodFilters = [{
@@ -15,15 +17,46 @@ const paymentMethodFilters = [{
     allLabel: "All methods",
     options: [
         { value: "CASH", label: "Cash" },
-        { value: "MOMO", label: "Mobile money" },
-        { value: "BANK", label: "Bank transfer" },
+        { value: "MOMO", label: "Mobile Money" },
+        { value: "BANK", label: "Bank Transfer" },
+        { value: "HUBTEL_CHECKOUT", label: "Hubtel Checkout" },
     ],
 }];
+const paymentMethodLabels = {
+    CASH: "Cash",
+    MOMO: "Mobile Money",
+    MOBILE_MONEY: "Mobile Money",
+    BANK: "Bank Transfer",
+    BANK_TRANSFER: "Bank Transfer",
+    HUBTEL_CHECKOUT: "Hubtel Checkout",
+};
+const contributionStatusOptions = [
+    { value: "INITIATED", label: "Initiated" },
+    { value: "PENDING_PAYMENT", label: "Pending Payment" },
+    { value: "SUCCESSFUL", label: "Successful" },
+    { value: "FAILED", label: "Failed" },
+    { value: "CANCELLED", label: "Cancelled" },
+    { value: "REFUNDED", label: "Refunded" },
+    { value: "PARTIALLY_REFUNDED", label: "Partially Refunded" },
+];
+const contributionStatusLabels = Object.fromEntries(
+    contributionStatusOptions.map(({ value, label }) => [value, label])
+);
+const contributionFilters = [
+    ...paymentMethodFilters,
+    {
+        id: "paymentStatus",
+        label: "Filter donations by status",
+        allLabel: "All statuses",
+        options: contributionStatusOptions,
+    },
+];
 const contributionSearchFields = [
     "contributionId",
     "memberId",
     "paymentDate",
     "paymentMethod",
+    "paymentStatus",
     contributionMemberName,
 ];
 
@@ -38,6 +71,20 @@ function contributionMemberLabel(contribution) {
         || (contribution.memberId !== null && contribution.memberId !== undefined
             ? `Member #${contribution.memberId}`
             : "—");
+}
+
+function contributionPaymentMethodLabel(value) {
+    if (!value) return "—";
+    const normalized = String(value).trim().toUpperCase().replace(/[\s-]+/g, "_");
+    return paymentMethodLabels[normalized]
+        || String(value).trim().toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
+function contributionStatusLabel(value) {
+    if (!value) return "—";
+    const normalized = String(value).trim().toUpperCase().replace(/[\s-]+/g, "_");
+    return contributionStatusLabels[normalized]
+        || String(value).trim().toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
 function getContributionRowId(contribution) {
@@ -64,7 +111,27 @@ const contributionColumns = [
         accessorKey: "paymentMethod",
         header: "Payment method",
         filterFn: "equalsString",
-        cell: ({ getValue }) => <span className="payment-method-pill">{getValue() || "—"}</span>,
+        cell: ({ getValue }) => <span className="payment-method-pill">{contributionPaymentMethodLabel(getValue())}</span>,
+    },
+    {
+        id: "paymentStatus",
+        accessorFn: (contribution) => contribution.paymentStatus ?? contribution.status ?? "",
+        header: "Status",
+        filterFn: "equalsString",
+        cell: ({ getValue }) => (
+            <span className="status-badge">
+                {contributionStatusLabel(getValue())}
+            </span>
+        ),
+    },
+    {
+        id: "refundedAmount",
+        accessorKey: "refundedAmount",
+        header: "Refunded amount",
+        cell: ({ getValue }) => {
+            const amount = Number(getValue() ?? 0);
+            return amount > 0 ? `GHS ${amount.toFixed(2)}` : "—";
+        },
     },
 ];
 
@@ -81,12 +148,16 @@ function Donations() {
     const [editingId, setEditingId] = useState(null);
     const [pendingDeleteId, setPendingDeleteId] = useState(null);
     const [deleteBusy, setDeleteBusy] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [onlinePaymentMethods, setOnlinePaymentMethods] = useState([]);
 
     const [formData, setFormData] = useState({
         memberId: "",
         amount: "",
         paymentDate: "",
-        paymentMethod: "CASH"
+        paymentMethod: "CASH",
+        paymentStatus: role === "MEMBER" ? "INITIATED" : "SUCCESSFUL",
+        refundedAmount: "0",
     });
 
     // Load contributions
@@ -120,6 +191,9 @@ function Donations() {
 
     useEffect(() => {
         loadContributions();
+        getPaymentMethods("GHS")
+            .then((methods) => setOnlinePaymentMethods(Array.isArray(methods) ? methods : []))
+            .catch(() => setOnlinePaymentMethods([]));
     }, []);
 
 
@@ -128,9 +202,25 @@ function Donations() {
 
         const { name, value } = event.target;
 
-        setFormData({
-            ...formData,
-            [name]: value
+        setFormData((current) => {
+            if (name === "paymentMethod" && value === "HUBTEL_CHECKOUT") {
+                return { ...current, paymentMethod: value, paymentStatus: "INITIATED", refundedAmount: "0" };
+            }
+            if (name === "paymentStatus") {
+                return {
+                    ...current,
+                    paymentStatus: value,
+                    refundedAmount: value === "REFUNDED"
+                        ? current.amount
+                        : value === "PARTIALLY_REFUNDED"
+                            ? current.refundedAmount
+                            : "0",
+                };
+            }
+            if (name === "amount" && current.paymentStatus === "REFUNDED") {
+                return { ...current, amount: value, refundedAmount: value };
+            }
+            return { ...current, [name]: value };
         });
     };
 
@@ -142,7 +232,9 @@ function Donations() {
             memberId: "",
             amount: "",
             paymentDate: "",
-            paymentMethod: "CASH"
+            paymentMethod: "CASH",
+            paymentStatus: role === "MEMBER" ? "INITIATED" : "SUCCESSFUL",
+            refundedAmount: "0",
         });
 
         setEditingId(null);
@@ -154,47 +246,66 @@ function Donations() {
     const handleSubmit = async (event) => {
 
         event.preventDefault();
+        const useOnlineCheckout = !editingId && formData.paymentMethod === "HUBTEL_CHECKOUT";
+        let createdContributionId = null;
 
         try {
 
             setError("");
+            setSaving(true);
 
             const contributionData = {
                 memberId: role === "MEMBER" ? null : Number(formData.memberId),
                 amount: Number(formData.amount),
                 paymentDate: formData.paymentDate,
-                paymentMethod: formData.paymentMethod
+                paymentMethod: formData.paymentMethod,
+                paymentStatus: useOnlineCheckout || role === "MEMBER" ? "INITIATED" : formData.paymentStatus,
+                refundedAmount: useOnlineCheckout || role === "MEMBER" ? 0 : Number(formData.refundedAmount || 0),
             };
 
-
             if (editingId) {
-
                 await updateContribution(
                     editingId,
                     contributionData
                 );
-
             } else {
-
-                await createContribution(
-                    contributionData
-                );
-
+                const contribution = await createContribution(contributionData);
+                createdContributionId = contribution?.contributionId;
+                if (useOnlineCheckout) {
+                    if (!createdContributionId) {
+                        throw new Error("The donation was saved, but its payment reference was not returned.");
+                    }
+                    const paymentAttempt = await initiatePaymentAttempt(createdContributionId, {
+                        providerCode: "HUBTEL",
+                        methodCode: "HUBTEL_CHECKOUT",
+                        currency: "GHS",
+                    }, globalThis.crypto?.randomUUID?.() || `donation-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+                    if (!paymentAttempt?.checkoutUrl) {
+                        throw new Error("The donation was saved, but checkout is not ready. Check its payment status before trying again.");
+                    }
+                    await loadContributions();
+                    resetForm();
+                    window.location.assign(paymentAttempt.checkoutUrl);
+                    return;
+                }
             }
 
-
             await loadContributions();
-
             resetForm();
 
         } catch (err) {
 
             console.error(err);
+            if (createdContributionId) {
+                await loadContributions();
+                resetForm();
+                setError(`Donation #${createdContributionId} was saved, but checkout did not start. ${err.message || "Check its status before retrying."}`);
+            } else {
+                setError(err.message || "Failed to save donation");
+            }
 
-            setError(
-                err.message ||
-                "Failed to save donation"
-            );
+        } finally {
+            setSaving(false);
 
         }
     };
@@ -216,7 +327,13 @@ function Donations() {
                 contribution.paymentDate || "",
 
             paymentMethod:
-                contribution.paymentMethod || "CASH"
+                contribution.paymentMethod || "CASH",
+
+            paymentStatus:
+                contribution.paymentStatus || contribution.status || "SUCCESSFUL",
+
+            refundedAmount:
+                contribution.refundedAmount ?? "0",
         });
 
         setEditingId(
@@ -276,6 +393,11 @@ function Donations() {
             </button>
         </>
     ), [handleDelete, handleEdit]);
+
+    const isOnlineCheckout = !editingId && formData.paymentMethod === "HUBTEL_CHECKOUT";
+    const hubtelCheckoutEnabled = onlinePaymentMethods.some((method) => method.providerCode === "HUBTEL"
+        && method.methodCode === "HUBTEL_CHECKOUT"
+        && method.currency === "GHS");
 
 
     return (
@@ -357,7 +479,7 @@ function Donations() {
 
                                 {role === "MEMBER" && <div className="col-md-6 mb-3">
                                     <label className="form-label">Member</label>
-                                    <p className="form-control-plaintext mb-0">Your linked member account</p>
+                                    <p className="form-control-plaintext mb-0">Your linked member account. New entries start as Initiated for administrator review.</p>
                                 </div>}
 
 
@@ -424,9 +546,53 @@ function Donations() {
                                             Bank Transfer
                                         </option>
 
+                                        {hubtelCheckoutEnabled && !editingId && (
+                                            <option value="HUBTEL_CHECKOUT">Hubtel Checkout (Mobile Money or Card)</option>
+                                        )}
+
                                     </select>
+                                    {!hubtelCheckoutEnabled && (
+                                        <small className="form-text text-muted">Online checkout is not configured in this environment yet.</small>
+                                    )}
 
                                 </div>
+
+                                {canManage && !isOnlineCheckout && <div className="col-md-6 mb-3">
+                                    <label className="form-label" htmlFor="donation-payment-status">Payment status</label>
+                                    <select
+                                        className="form-select"
+                                        id="donation-payment-status"
+                                        name="paymentStatus"
+                                        onChange={handleChange}
+                                        value={formData.paymentStatus}
+                                    >
+                                        {contributionStatusOptions.map(({ value, label }) => (
+                                            <option key={value} value={value}>{label}</option>
+                                        ))}
+                                    </select>
+                                </div>}
+
+                                {canManage && ["REFUNDED", "PARTIALLY_REFUNDED"].includes(formData.paymentStatus) && (
+                                    <div className="col-md-6 mb-3">
+                                        <label className="form-label" htmlFor="donation-refunded-amount">Refunded amount (GHS)</label>
+                                        <input
+                                            className="form-control"
+                                            id="donation-refunded-amount"
+                                            max={formData.amount || undefined}
+                                            min="0.01"
+                                            name="refundedAmount"
+                                            onChange={handleChange}
+                                            readOnly={formData.paymentStatus === "REFUNDED"}
+                                            required
+                                            step="0.01"
+                                            type="number"
+                                            value={formData.refundedAmount}
+                                        />
+                                        <small className="text-muted">
+                                            A fully refunded donation must match the original amount.
+                                        </small>
+                                    </div>
+                                )}
 
                             </div>
 
@@ -436,8 +602,9 @@ function Donations() {
                                 <button
                                     type="submit"
                                     className="btn btn-primary"
+                                    disabled={saving}
                                 >
-                                    {editingId
+                                    {saving ? "Starting…" : isOnlineCheckout ? "Continue to secure checkout" : editingId
                                         ? "Update Donation"
                                         : "Save Donation"}
                                 </button>
@@ -445,6 +612,7 @@ function Donations() {
                                 <button
                                     type="button"
                                     className="btn btn-secondary"
+                                    disabled={saving}
                                     onClick={resetForm}
                                 >
                                     Cancel
@@ -472,7 +640,7 @@ function Donations() {
                 </div>
                 <div className="card-body p-0">
                     <DataTable
-                        columnFilters={paymentMethodFilters}
+                        columnFilters={contributionFilters}
                         columns={contributionColumns}
                         data={contributions}
                         emptyMessage="No donations recorded yet."

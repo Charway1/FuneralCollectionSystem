@@ -359,6 +359,14 @@ textarea {
   font-weight: 650;
 }
 
+.topbar-account-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
 .theme-toggle i {
   color: var(--app-primary);
   font-size: 17px;
@@ -728,6 +736,10 @@ textarea {
     width: 40px;
     min-width: 40px;
     padding: 0;
+  }
+
+  .topbar-account-actions {
+    gap: 6px;
   }
 
   .account-menu summary {

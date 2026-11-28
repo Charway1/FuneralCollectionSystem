@@ -3,12 +3,21 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AppLayout from "../../components/AppLayout";
 import Donations from "./Donations";
-import { createContribution, deleteContribution, getContributions, updateContribution } from "../services/api";
+import {
+    createContribution,
+    deleteContribution,
+    getContributions,
+    getPaymentMethods,
+    initiatePaymentAttempt,
+    updateContribution,
+} from "../services/api";
 
 vi.mock("../services/api", () => ({
     createContribution: vi.fn(),
     deleteContribution: vi.fn(),
     getContributions: vi.fn(),
+    getPaymentMethods: vi.fn(),
+    initiatePaymentAttempt: vi.fn(),
     updateContribution: vi.fn(),
 }));
 
@@ -36,6 +45,8 @@ function renderDonations(role = "ADMIN") {
 describe("Donations DataTable integration", () => {
     beforeEach(() => {
         getContributions.mockResolvedValue(contributions);
+        getPaymentMethods.mockResolvedValue([]);
+        initiatePaymentAttempt.mockResolvedValue({});
         createContribution.mockResolvedValue({});
         updateContribution.mockResolvedValue({});
         deleteContribution.mockResolvedValue("Contribution deleted successfully");
@@ -48,7 +59,7 @@ describe("Donations DataTable integration", () => {
         expect(within(table).getByText("Ama Mensah")).toBeTruthy();
         expect(within(table).getByText("Kwame Owusu")).toBeTruthy();
         expect(within(table).getByText("GHS 400.00")).toBeTruthy();
-        expect(within(table).getByText("MOMO")).toBeTruthy();
+        expect(within(table).getByText("Mobile Money")).toBeTruthy();
     });
 
     it("combines global search and payment-method filtering", async () => {
@@ -139,12 +150,48 @@ describe("Donations DataTable integration", () => {
             amount: 42.5,
             paymentDate: "2026-03-04",
             paymentMethod: "BANK",
+            paymentStatus: "SUCCESSFUL",
+            refundedAmount: 0,
         }));
 
         fireEvent.click(screen.getByRole("button", { name: "Edit donation 9" }));
         fireEvent.change(document.querySelector('input[name="amount"]'), { target: { value: "150" } });
         fireEvent.click(screen.getByRole("button", { name: "Update Donation" }));
         await waitFor(() => expect(updateContribution).toHaveBeenCalledWith(9, expect.objectContaining({ amount: 150 })));
+    });
+
+    it("creates online donations as initiated and starts a Hubtel attempt", async () => {
+        getPaymentMethods.mockResolvedValueOnce([{
+            providerCode: "HUBTEL",
+            methodCode: "HUBTEL_CHECKOUT",
+            displayName: "Hubtel Checkout (Mobile Money or Card)",
+            currency: "GHS",
+        }]);
+        createContribution.mockResolvedValueOnce({ contributionId: 81 });
+        initiatePaymentAttempt.mockResolvedValueOnce({});
+        renderDonations("ADMIN");
+        await screen.findByRole("table", { name: "Donation records" });
+        fireEvent.click(screen.getByRole("button", { name: "Add Donation" }));
+        fireEvent.change(document.querySelector('input[name="memberId"]'), { target: { value: "11" } });
+        fireEvent.change(document.querySelector('input[name="amount"]'), { target: { value: "38" } });
+        fireEvent.change(document.querySelector('input[name="paymentDate"]'), { target: { value: "2026-05-02" } });
+        fireEvent.change(document.querySelector('select[name="paymentMethod"]'), { target: { value: "HUBTEL_CHECKOUT" } });
+        fireEvent.click(screen.getByRole("button", { name: "Continue to secure checkout" }));
+
+        await waitFor(() => expect(createContribution).toHaveBeenCalledWith({
+            memberId: 11,
+            amount: 38,
+            paymentDate: "2026-05-02",
+            paymentMethod: "HUBTEL_CHECKOUT",
+            paymentStatus: "INITIATED",
+            refundedAmount: 0,
+        }));
+        await waitFor(() => expect(initiatePaymentAttempt).toHaveBeenCalledWith(81, {
+            providerCode: "HUBTEL",
+            methodCode: "HUBTEL_CHECKOUT",
+            currency: "GHS",
+        }, expect.any(String)));
+        expect(await screen.findByText(/Donation #81 was saved, but checkout did not start/i)).toBeTruthy();
     });
 
     it("lets a MEMBER submit only the existing self-associated workflow and uses only returned rows", async () => {
@@ -159,7 +206,7 @@ describe("Donations DataTable integration", () => {
         expect(screen.queryByText("Kwame Owusu")).toBeNull();
 
         fireEvent.click(screen.getByRole("button", { name: "Add Donation" }));
-        expect(screen.getByText("Your linked member account")).toBeTruthy();
+        expect(screen.getByText(/Your linked member account/)).toBeTruthy();
         expect(document.querySelector('input[name="memberId"]')).toBeNull();
         fireEvent.change(document.querySelector('input[name="amount"]'), { target: { value: "55" } });
         fireEvent.change(document.querySelector('input[name="paymentDate"]'), { target: { value: "2026-04-02" } });
@@ -170,6 +217,8 @@ describe("Donations DataTable integration", () => {
             amount: 55,
             paymentDate: "2026-04-02",
             paymentMethod: "CASH",
+            paymentStatus: "INITIATED",
+            refundedAmount: 0,
         }));
     });
 

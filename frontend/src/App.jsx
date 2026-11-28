@@ -14,6 +14,7 @@ import WorkflowPage from "./assets/pages/WorkflowPage";
 import Users from "./assets/pages/Users";
 import Profile from "./assets/pages/Profile";
 import PasswordRecovery from "./assets/pages/PasswordRecovery";
+import PaymentReturn from "./assets/pages/PaymentReturn";
 
 function Placeholder({ title }) {
     return (
@@ -57,6 +58,7 @@ function App() {
 
                 <Route element={<AppLayout />}>
                     <Route path="/profile" element={<Profile />} />
+                    <Route path="/payment-return" element={<PaymentReturn />} />
                     <Route path="/dashboard" element={<Dashboard />} />
                     <Route path="/members" element={<Members />} />
                     <Route path="/users" element={<Users />} />

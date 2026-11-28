@@ -6,7 +6,7 @@ import { rolePaths } from "../constants/navigation";
 
 function AppLayout() {
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
-    const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
     const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 991.98px)").matches);
     const location = useLocation();
     const mainRef = useRef(null);

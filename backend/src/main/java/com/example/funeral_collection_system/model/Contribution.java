@@ -34,6 +34,13 @@ public class Contribution {
     @Column(name = "payment_method")
     private String paymentMethod;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_status", nullable = false, length = 32)
+    private ContributionStatus paymentStatus = ContributionStatus.SUCCESSFUL;
+
+    @Column(name = "refunded_amount", nullable = false, precision = 19, scale = 2)
+    private BigDecimal refundedAmount = BigDecimal.ZERO;
+
     public Contribution() {
     }
 
@@ -75,6 +82,22 @@ public class Contribution {
 
     public void setPaymentMethod(String paymentMethod) {
         this.paymentMethod = paymentMethod;
+    }
+
+    public ContributionStatus getPaymentStatus() {
+        return paymentStatus;
+    }
+
+    public void setPaymentStatus(ContributionStatus paymentStatus) {
+        this.paymentStatus = paymentStatus;
+    }
+
+    public BigDecimal getRefundedAmount() {
+        return refundedAmount;
+    }
+
+    public void setRefundedAmount(BigDecimal refundedAmount) {
+        this.refundedAmount = refundedAmount;
     }
 
 }

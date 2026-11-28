@@ -2,6 +2,12 @@
 
 `20261107_auth_contact_and_audit.sql` is a manual MySQL migration proposal. It has **not** been run against the configured database. Do not apply it until the live schema and existing rows have been reviewed and a current backup is verified.
 
+`20261127_contribution_payment_status.sql` is also a manual migration proposal and has **not** been run. It adds payment status and refunded amount columns to contribution records. The default marks existing rows `SUCCESSFUL` with no refund, preserving the existing dashboard total for historical records. Review the actual table and column definitions before applying it; do not run it twice or apply it if either new column already exists without first reviewing the schema.
+
+`20261128_payment_attempt_foundation.sql` was applied to `funeral_collection_system` on 2026-11-28 after the user confirmed a current verified backup. Post-migration verification confirmed both tables and their required columns, and the existing contribution row count remained 18. It adds separate payment-attempt and payment-audit tables. The migration deliberately does not add a foreign key to `contribution`; the live column type and existing constraints must be reviewed before deciding whether a database-level foreign key is safe. No payment provider was enabled by this migration.
+
+New member-submitted contributions start as `INITIATED`; only administrators can assign or change a payment status. Refund amounts must be greater than zero and less than the contribution amount for `PARTIALLY_REFUNDED`, equal the contribution amount for `REFUNDED`, and zero for all other statuses. Dashboard contribution totals include `SUCCESSFUL` records and the remaining net amount of `PARTIALLY_REFUNDED` records.
+
 The migration adds account profile contacts and verification flags, one-time challenge storage, and account audit events. Existing accounts receive `NULL` contacts and unverified flags, so this migration does not invent contact details. Administrators must add unique email and phone values through account/profile management before those accounts can use recovery.
 
 Before application, verify the existing table/column names and types against the actual schema. Check case/whitespace-normalized username duplicates before adding its unique index, for example:

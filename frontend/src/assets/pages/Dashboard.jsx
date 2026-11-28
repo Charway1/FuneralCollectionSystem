@@ -26,6 +26,22 @@ const roleSources = {
 
 const unavailableSection = { state: "unavailable", data: [] };
 const emptyRecords = [];
+const contributionStatusLabels = {
+    INITIATED: "Initiated",
+    PENDING_PAYMENT: "Pending Payment",
+    SUCCESSFUL: "Successful",
+    FAILED: "Failed",
+    CANCELLED: "Cancelled",
+    REFUNDED: "Refunded",
+    PARTIALLY_REFUNDED: "Partially Refunded",
+};
+const paymentMethodLabels = {
+    CASH: "Cash",
+    MOMO: "Mobile Money",
+    MOBILE_MONEY: "Mobile Money",
+    BANK: "Bank Transfer",
+    BANK_TRANSFER: "Bank Transfer",
+};
 
 function localDateString(date) {
     const year = date.getFullYear();
@@ -57,6 +73,24 @@ function contributionMemberName(contribution) {
     const member = contribution.member;
     if (member?.firstName) return `${member.firstName} ${member.lastName || ""}`.trim();
     return contribution.memberId ? `Member #${contribution.memberId}` : "Member";
+}
+
+function contributionNetAmount(contribution) {
+    return Math.max(0, (Number(contribution.amount) || 0) - (Number(contribution.refundedAmount) || 0));
+}
+
+function contributionPaymentMethodLabel(value) {
+    if (!value) return "—";
+    const normalized = String(value).trim().toUpperCase().replace(/[\s-]+/g, "_");
+    return paymentMethodLabels[normalized]
+        || String(value).trim().toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
+function contributionStatusLabel(value) {
+    if (!value) return "—";
+    const normalized = String(value).trim().toUpperCase().replace(/[\s-]+/g, "_");
+    return contributionStatusLabels[normalized]
+        || String(value).trim().toLowerCase().replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
 function Dashboard() {
@@ -112,7 +146,10 @@ function Dashboard() {
     const activeFunerals = funerals.filter((funeral) =>
         String(funeral.status || "").trim().toUpperCase() === "ACTIVE"
     ).length;
-    const contributionTotal = contributions.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+    const contributionTotal = contributions.reduce((sum, item) => {
+        if (item.paymentStatus !== "SUCCESSFUL" && item.paymentStatus !== "PARTIALLY_REFUNDED") return sum;
+        return sum + contributionNetAmount(item);
+    }, 0);
     const payoutTotal = payouts.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
     const metricValue = (name, format) => {
@@ -128,7 +165,10 @@ function Dashboard() {
     };
 
     const memberMetric = metricValue("members", () => members.length.toLocaleString());
-    const contributionMetric = metricValue("contributions", () => currency(contributionTotal));
+    const contributionMetricBase = metricValue("contributions", () => currency(contributionTotal));
+    const contributionMetric = contributionMetricBase.state === "ready"
+        ? { ...contributionMetricBase, detail: "Successful contributions, net of refunds" }
+        : contributionMetricBase;
     const funeralMetric = metricValue("funerals", () => activeFunerals.toLocaleString());
     const payoutMetric = metricValue("payouts", () => currency(payoutTotal));
     const recentState = sections.contributions || unavailableSection;
@@ -163,24 +203,26 @@ function Dashboard() {
                         <div className="table-responsive">
                             <table className="table table-hover dashboard-table mb-0">
                                 <thead>
-                                    <tr><th>Member</th><th>Amount</th><th>Payment date</th><th>Method</th></tr>
+                                    <tr><th>Member</th><th>Amount</th><th>Refunded</th><th>Payment date</th><th>Method</th><th>Status</th></tr>
                                 </thead>
                                 <tbody>
                                     {loading ? (
-                                        <tr><td className="table-empty" colSpan="4">Loading contributions…</td></tr>
+                                        <tr><td className="table-empty" colSpan="6">Loading contributions…</td></tr>
                                     ) : recentState.state === "unavailable" ? (
-                                        <tr><td className="table-empty" colSpan="4">Contribution records are unavailable for this role.</td></tr>
+                                        <tr><td className="table-empty" colSpan="6">Contribution records are unavailable for this role.</td></tr>
                                     ) : recentState.state === "error" ? (
-                                        <tr><td className="table-empty" colSpan="4">{recentState.message}</td></tr>
+                                        <tr><td className="table-empty" colSpan="6">{recentState.message}</td></tr>
                                     ) : recentContributions.length ? recentContributions.map((item) => (
                                         <tr key={item.contributionId}>
                                             <td>{contributionMemberName(item)}</td>
                                             <td><strong>{currency(item.amount)}</strong></td>
+                                            <td>{Number(item.refundedAmount) > 0 ? currency(item.refundedAmount) : "—"}</td>
                                             <td>{displayDate(item.paymentDate)}</td>
-                                            <td><span className="payment-method-pill">{item.paymentMethod || "—"}</span></td>
+                                            <td><span className="payment-method-pill">{contributionPaymentMethodLabel(item.paymentMethod)}</span></td>
+                                            <td><span className="status-badge">{contributionStatusLabel(item.paymentStatus ?? item.status)}</span></td>
                                         </tr>
                                     )) : (
-                                        <tr><td className="table-empty" colSpan="4">No contribution records yet.</td></tr>
+                                        <tr><td className="table-empty" colSpan="6">No contribution records yet.</td></tr>
                                     )}
                                 </tbody>
                             </table>

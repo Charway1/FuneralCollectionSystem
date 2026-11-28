@@ -2,6 +2,7 @@ package com.example.funeral_collection_system.service;
 
 import com.example.funeral_collection_system.dto.ProfileUpdateRequest;
 import com.example.funeral_collection_system.dto.UserResponse;
+import com.example.funeral_collection_system.model.Role;
 import com.example.funeral_collection_system.model.User;
 import com.example.funeral_collection_system.repository.UserRepository;
 import org.springframework.http.HttpStatus;
@@ -13,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Locale;
+import java.util.UUID;
 
 @Service
 @Transactional
@@ -59,6 +61,44 @@ public class ProfileService {
         User saved = users.save(user);
         auditService.record(saved, contactChanged ? "PROFILE_CONTACT_CHANGED" : "PROFILE_UPDATED");
         return toResponse(saved);
+    }
+
+    public void deleteCurrentAccount(String currentPassword) {
+        User user = currentUser();
+        if (!passwordEncoder.matches(currentPassword, user.getPassword())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Current password is incorrect");
+        }
+        if (user.getRole() == Role.ADMIN) {
+            long remainingAdmins = users.lockEnabledUsersByRole(Role.ADMIN).stream()
+                    .filter(admin -> !admin.getUserId().equals(user.getUserId()))
+                    .count();
+            if (remainingAdmins == 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "The last active administrator cannot delete this account. Create or enable another administrator first.");
+            }
+        }
+
+        // Keep the audit trail and linked member/financial records, while removing
+        // the closed account's login and contact details and revoking issued JWTs.
+        auditService.record(user, "ACCOUNT_CLOSED");
+        user.setEnabled(false);
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        user.setUsername(closedUsername(user.getUserId()));
+        user.setPassword(passwordEncoder.encode(UUID.randomUUID().toString()));
+        user.setFullName(null);
+        user.setEmail(null);
+        user.setPhone(null);
+        user.setEmailVerified(false);
+        user.setPhoneVerified(false);
+        users.save(user);
+    }
+
+    private String closedUsername(Integer userId) {
+        String username;
+        do {
+            username = "closed-account-" + userId + "-" + UUID.randomUUID().toString().substring(0, 8);
+        } while (users.existsByUsername(username));
+        return username;
     }
 
     private User currentUser() {

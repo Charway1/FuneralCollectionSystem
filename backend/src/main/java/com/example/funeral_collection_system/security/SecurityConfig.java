@@ -56,6 +56,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/logout").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/auth/recovery/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/verification/**").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/payments/callbacks/hubtel/**").permitAll()
                         .requestMatchers("/api/profile/**").authenticated()
                         .requestMatchers("/api/auth/register").denyAll()
                         .requestMatchers("/swagger-ui/**", "/v3/api-docs/**").permitAll()
@@ -78,6 +79,13 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PUT, "/api/contributions/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/contributions/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/contributions/**").hasRole("ADMIN")
+
+                        .requestMatchers(HttpMethod.GET, "/api/payments/**")
+                        .hasAnyRole("ADMIN", "TREASURER", "MEMBER")
+                        .requestMatchers(HttpMethod.POST, "/api/contributions/*/payment-attempts")
+                        .hasAnyRole("ADMIN", "MEMBER")
+                        .requestMatchers(HttpMethod.POST, "/api/payments/attempts/*/refresh")
+                        .hasAnyRole("ADMIN", "TREASURER", "MEMBER")
 
                         .requestMatchers(HttpMethod.GET, "/api/funds/**", "/api/fundcollections/**",
                                 "/api/payouts/**").hasAnyRole("ADMIN", "TREASURER")
